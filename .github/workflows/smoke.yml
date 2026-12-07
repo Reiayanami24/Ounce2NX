@@ -4,6 +4,12 @@ on:
 jobs:
   win:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: "msys2 {0}"
     steps:
-      - run: echo hi
-        shell: bash
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: git make
+      - run: uname -a
