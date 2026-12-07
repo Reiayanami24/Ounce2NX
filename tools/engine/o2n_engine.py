@@ -1293,7 +1293,9 @@ def cmd_build_nsp(args):
     with scripts_output():
         pg.cmd_pack([d])
     nsp = nsp_path(game_info(args[0]))
-    os.sync()  # on the disk before a push: WSL can stop right after the app closes
+    if hasattr(os, "sync"):
+        os.sync()  # on the disk before a push: WSL can stop right after the app closes
+        # (native Windows has no os.sync; the OS flushes on close)
     emit("progress", task="nsp", done=1, total=1, unit="steps", text="Packed")
     return {"nsp": nsp, "size": os.path.getsize(nsp)}
 
@@ -2214,7 +2216,8 @@ def uam_changed(folder, built):
     built differently (o2n_shbuild.py uam_reaches). A record from before
     the uam was recorded goes by the work dir's tools.json, which names the
     uam of its last build."""
-    uam = os.path.join(REPO, "external", "bin", "o2n-uam")
+    uam = os.path.join(REPO, "external", "bin",
+                       "o2n-uam" + (".exe" if os.name == "nt" else ""))
     old, old_id = built.get("uam"), built.get("uam_id")
     if not old:
         old, old_id = read_tools_stamp(os.path.join(job_dir(folder), "build"))

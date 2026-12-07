@@ -8,6 +8,13 @@ cd "$ROOT"
 "$ROOT/scripts/fetch-borealis.sh" >/dev/null
 "$ROOT/scripts/fetch-pfd.sh" >/dev/null
 "$ROOT/scripts/fetch-fonts.sh" >/dev/null
+# Off Linux the app uses borealis's own SDL2 (a submodule), not the system's
+# (src/gui/CMakeLists.txt); fetch it, as scripts/build-appimage.sh does.
+case "$(uname -s)" in
+    Linux) ;;
+    *) git -C external/borealis submodule update --init --depth 1 \
+           library/lib/extern/SDL >/dev/null ;;
+esac
 out=build/gui
 if [ "${ASAN:-0}" = 1 ]; then
     out=build/gui-asan

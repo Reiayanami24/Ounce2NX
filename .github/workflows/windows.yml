@@ -1,0 +1,139 @@
+# Builds the native-Windows desktop app bundle (no WSL2): a .zip with the app,
+# its prebuilt tools and a bundled Python, the Windows counterpart of the
+# AppImage job in release.yml.
+#
+# Runs by hand (Actions > windows > Run workflow) and for a pushed tag v*.
+# The result is the workflow artifact Ounce2NX-windows-x86_64.zip.
+#
+# No WSL2 and no devkitPro on Windows: the Switch binaries (OS-independent)
+# are built once in the devkitPro Linux container and reused; everything the
+# Windows host needs — hacBrewPack, uam, the .NET translator, switch-tools and
+# the GUI — is built with MSYS2/MinGW, the .NET 10 SDK and Python, all native
+# Windows programs.
+name: windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  switch:
+    # The runtime and the settings app (Switch code: the same for every
+    # system). Identical to release.yml's switch job, minus the Linux
+    # switch-tools (the Windows job builds its own).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Host tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates \
+            g++ meson python3-mako bison flex
+          need=""
+          for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
+          if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./scripts/fetch-borealis.sh
+          # Ounce2NX's uam first: the runtime compiles its upscaler shaders
+          # with it, and turns them off without it.
+          ./scripts/build-shader-tools.sh --uam-only
+          make app
+          test -f build/o2n-game.elf
+          if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then
+            echo "the runtime was built without Ounce2NX's uam" >&2
+            exit 1
+          fi
+      - name: Collect
+        run: |
+          mkdir -p out/build
+          cp build/o2n-game.nso build/Ounce2NX.nro out/build/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch
+          path: out/
+          if-no-files-found: error
+
+  windows:
+    needs: switch
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          # inherit so the Windows .NET SDK (setup-dotnet) is on the PATH in
+          # the MSYS2 shell; MSYS/MinGW dirs are prepended, so our tools win.
+          path-type: inherit
+          install: >-
+            git make patch curl tar diffutils findutils
+            autoconf automake libtool
+            bison flex
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-meson
+            mingw-w64-x86_64-python
+            mingw-w64-x86_64-python-pip
+            mingw-w64-x86_64-python-mako
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-lz4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Switch binaries (from the switch job)
+        uses: actions/download-artifact@v4
+        with:
+          name: switch
+          path: .
+      - name: Build the toolkit and the app
+        env:
+          O2N_APPIMAGE_REPO: ${{ github.repository }}
+          O2N_APPIMAGE_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          dotnet --version
+          test -f build/o2n-game.nso && test -f build/Ounce2NX.nro
+          ./scripts/fetch-borealis.sh
+          ./scripts/fetch-pfd.sh
+          ./scripts/fetch-fonts.sh
+          # the shader tools (uam.exe + the self-contained win-x64 translator)
+          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
+          # the NSP packer and the two switch-tools the toolkit needs
+          ./scripts/build-hacbrewpack.sh
+          ./scripts/build-switch-tools.sh
+          # the desktop app (borealis + its own SDL2)
+          ./scripts/build-gui.sh
+          # the prebuilt-tools zip (os=windows, arch=x86_64, .exe-aware)
+          python scripts/build-toolkit.py --out dist
+          # the MinGW runtime DLLs the app loads, beside the exe for packaging
+          for d in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+            [ -f "/mingw64/bin/$d" ] && cp "/mingw64/bin/$d" build/gui/ || true
+          done
+          find build/gui -maxdepth 3 -name 'SDL2*.dll' -exec cp {} build/gui/ \; 2>/dev/null || true
+          # assemble the Windows bundle
+          python scripts/pack-windows.py --gui build/gui --toolkit dist --out out
+      - name: Show the bundle
+        run: ls -la out && unzip -l out/Ounce2NX-windows-x86_64.zip | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ounce2NX-windows-x86_64
+          path: out/Ounce2NX-windows-x86_64.zip
+          if-no-files-found: error

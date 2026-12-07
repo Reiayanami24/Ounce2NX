@@ -21,10 +21,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Windows (MSYS2/MinGW) vs. Unix: binaries gain a .exe suffix, the .NET
+# runtime identifier differs, and a venv's python lives under Scripts/.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) O2N_WIN=1 ;;
+    *) O2N_WIN=0 ;;
+esac
+if [ "$O2N_WIN" = 1 ]; then EXE=".exe"; else EXE=""; fi
+
 UAM_URL=https://github.com/devkitPro/uam
 UAM_COMMIT=5a5afc2bae8b55409ab36ba45be63fcb73f68993
 UAM_SRC="$ROOT/external/uam-src"
-UAM_BIN="$ROOT/external/bin/o2n-uam"
+UAM_BIN="$ROOT/external/bin/o2n-uam$EXE"
 PATCH="$ROOT/tools/shaders/uam/o2n-uam.patch"
 XLATE_OUT="$ROOT/external/xlate"
 VENV="$ROOT/external/shader-venv"
@@ -106,7 +114,7 @@ print(file_hash([sys.argv[2]]))' "$ROOT/tools/shaders" "$UAM_BIN") $(cat "$UAM_B
         grep -qxF "$line" "$UAM_BIN.history" 2>/dev/null || echo "$line" >> "$UAM_BIN.history"
     fi
     # Renamed into place: a running compile keeps the old file.
-    cp "$UAM_SRC/build/uam" "$UAM_BIN.tmp"
+    cp "$UAM_SRC/build/uam$EXE" "$UAM_BIN.tmp"
     mv -f "$UAM_BIN.tmp" "$UAM_BIN"
     echo "$UAM_STAMP" > "$UAM_BIN.stamp"
     echo "shader-tools: built $UAM_BIN"
@@ -120,11 +128,19 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
     need dotnet "the .NET 10 SDK, to build the translator"
     sc=()
     if [ "$XLATE_SC" = 1 ]; then
-        case "$(uname -m)" in
-            x86_64) rid=linux-x64 ;;
-            aarch64) rid=linux-arm64 ;;
-            *) fail "no .NET runtime for $(uname -m)" ;;
-        esac
+        if [ "$O2N_WIN" = 1 ]; then
+            case "$(uname -m)" in
+                x86_64) rid=win-x64 ;;
+                aarch64|arm64) rid=win-arm64 ;;
+                *) fail "no .NET runtime for $(uname -m)" ;;
+            esac
+        else
+            case "$(uname -m)" in
+                x86_64) rid=linux-x64 ;;
+                aarch64) rid=linux-arm64 ;;
+                *) fail "no .NET runtime for $(uname -m)" ;;
+            esac
+        fi
         # No ICU on the user's system needed: the translator formats no text
         # by culture.
         sc=(-r "$rid" --self-contained true -p:InvariantGlobalization=true)
@@ -160,10 +176,11 @@ else
 fi
 
 # --- extractor's Python ------------------------------------------------------
-if [ "$FORCE" = 1 ] || [ ! -x "$VENV/bin/python3" ]; then
+if [ "$O2N_WIN" = 1 ]; then VENV_PY="$VENV/Scripts/python.exe"; else VENV_PY="$VENV/bin/python3"; fi
+if [ "$FORCE" = 1 ] || [ ! -x "$VENV_PY" ]; then
     python3 -m venv "$VENV"
     # lz4, and backports.zstd before Python 3.14, at pinned versions.
-    "$VENV/bin/python3" -m pip install --quiet -r "$ROOT/tools/shaders/requirements.txt" ||
+    "$VENV_PY" -m pip install --quiet -r "$ROOT/tools/shaders/requirements.txt" ||
         echo "shader-tools: warning: tools/shaders/requirements.txt was not installed; the extractor falls back to a slow pure-Python LZ4 and skips zstd-compressed files (and lists them)" >&2
     echo "shader-tools: Python for the extractor in $VENV"
 else
