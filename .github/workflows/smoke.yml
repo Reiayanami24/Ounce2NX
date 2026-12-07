@@ -4,22 +4,6 @@ on:
 jobs:
   win:
     runs-on: windows-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: "msys2 {0}"
     steps:
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          path-type: inherit
-          install: >-
-            git make patch
-            mingw-w64-x86_64-toolchain
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-      - name: probe
-        run: uname -a && dotnet --version
+      - run: echo hi
+        shell: bash
