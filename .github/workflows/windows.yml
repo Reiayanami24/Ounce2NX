@@ -7,8 +7,8 @@
 #
 # No WSL2 and no devkitPro on Windows: the Switch binaries (OS-independent)
 # are built once in the devkitPro Linux container and reused; everything the
-# Windows host needs — hacBrewPack, uam, the .NET translator, switch-tools and
-# the GUI — is built with MSYS2/MinGW, the .NET 10 SDK and Python, all native
+# Windows host needs - hacBrewPack, uam, the .NET translator, switch-tools and
+# the GUI - is built with MSYS2/MinGW, the .NET 10 SDK and Python, all native
 # Windows programs.
 name: windows
 
@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 90
     defaults:
       run:
-        shell: msys2 {0}
+        shell: "msys2 {0}"
     steps:
       - uses: msys2/setup-msys2@v2
         with:
